@@ -314,7 +314,7 @@ async function makePlan(items, year, depts) {
 // ───────── 기본 자료 ─────────
 const DEPTS = ['교무기획부','생활안전부','교육연구부','교육정보부','인성상담부','취업지도부','교육복지부','통일·창의부','진로진학부','대외협력부','행정실'];
 const DOW = ['일','월','화','수','목','금','토'];
-const COLORS = ['#7986cb','#d50000','#7986cb','#039be5','#e67c73','#f4511e','#0b8043','#3f51b5','#c99400','#33b679','#616161'];
+const COLORS = ['#7986cb','#d50000','#8e24aa','#039be5','#e67c73','#f4511e','#0b8043','#3f51b5','#c99400','#33b679','#616161'];
 
 // ───────── 서버 연결 (구글 앱스 스크립트 / 혼자 시험 모드) ─────────
 const hasGas = true;
@@ -362,8 +362,19 @@ function dateLabel(it) {
 
 // 시간·장소·대상 자동 정리: 원문은 그대로 두고 출력용 문자열만 만든다
 const TIME_RE = /(?:(?:오전|오후)\s*)?(?:\d{1,2}:\d{2}(?:\s*[~\-–]\s*(?:\d{1,2}:\d{2})?)?|\d{1,2}(?:\s*[,·~\-–]\s*\d{1,2})*\s*교시(?:\s*[~\-–]\s*\d{1,2}\s*교시)?|\d{1,2}시(?!간|청)(?:\s*(?:\d{1,2}분|반))?(?:\s*[~\-–]\s*(?:(?:오전|오후)\s*)?\d{1,2}시(?:\s*(?:\d{1,2}분|반))?)?)|방과\s?후(?!\s?(?:교실|실|학교))|점심\s?시간|종일/g;
-const TARGET_RE = /(?:(?:\d\s*[~\-–]\s*)?\d학년(?:\s*\d반)?(?:\s*(?:전체|담임))?|전\s?학년|전교생|\d+\s?명|전\s?교직원|교직원|교원|학부모|신규교사|부장단|부장|담임)(?![가-힣]*(?:실|관))(?!\s*(?:교실|교무실|연구실|회의실|휴게실|복도))/g;
-function normalizeExtra(raw) { if (!raw) return ''; const times = [], targets = []; const rest = raw.replace(TIME_RE, m => { times.push(m.replace(/\s*([~\-–:])\s*/g, '$1').trim()); return ','; }).replace(TARGET_RE, m => { targets.push(m.trim()); return ','; }); const places = rest.split(/[,，\/]/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean); return [...times, ...places, ...targets].join(', '); }
+const TARGET_RE = /(?:(?:\d\s*[~\-–]\s*)?\d학년(?:\s*\d반)?(?:\s*(?:전체|담임))?|전\s?학년|전교생|\d+\s?명|전\s?교직원|교직원|교원|학부모|신규교사|부장단|부장|담임)(?:\s*대상)?(?![가-힣]*(?:실|관))(?!\s*(?:교실|교무실|연구실|회의실|휴게실|복도))/g;
+// 장소로 보는 낱말. 여기에 안 걸리는 말은 '그 밖의 내용'으로 맨 뒤에 둔다
+const PLACE_RE = /(?:실|관|강당|식당|극장|광장|운동장|회의장|시험장|고사장|행사장|공연장|경기장|연수장|수영장|주차장|센터|홀|\d층|\d호|학교|대학|캠퍼스|공원|교육청|지원청|교육원|연수원|연구원|로비|복도|옥상|정문|후문)(?:에서|에)?(?:\(.*)?$/;
+const NOT_PLACE_RE = /(?:주관|기관|소관|보관|유관|연관|사실|현실|내실|충실|성실|확실|손실|방과후학교)(?:에서|에)?$/;
+const PLACE_ONLY_RE = /^(?:온라인|비대면|줌|zoom|교내|교외|본교|코엑스|킨텍스)$/i;
+function splitPlace(seg) { // '시청각실 준비물 지참' → ['시청각실', '준비물 지참']
+  if (PLACE_ONLY_RE.test(seg)) return [seg, ''];
+  const w = seg.match(/[^\s(]*\([^)]*\)\S*|\S+/g) || [], hit = w.map((x, i) => PLACE_RE.test(x) && !NOT_PLACE_RE.test(x) && !/^(?:주관|주최|제공|협조)/.test(w[i + 1] || '')), last = hit.lastIndexOf(true);
+  if (last < 0) return ['', seg];
+  const from = w.slice(0, hit.indexOf(true)).map(x => /(?:지참|착용|제출|신청|참석|참가|필수|예정|안내|준비|배부|가능|금지|요망)$/.test(x)).lastIndexOf(true) + 1;
+  return [w.slice(from, last + 1).join(' '), [...w.slice(0, from), ...w.slice(last + 1)].join(' ')];
+}
+function normalizeExtra(raw) { if (!raw) return ''; const times = [], targets = []; const rest = raw.replace(TIME_RE, m => { times.push(m.replace(/\s*([~\-–:])\s*/g, '$1').trim()); return ','; }).replace(TARGET_RE, m => { targets.push(m.trim()); return ','; }); const parts = rest.split(/[,，\/]/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).map(splitPlace); return [...times, ...parts.map(p => p[0]), ...targets, ...parts.map(p => p[1])].filter(Boolean).join(', '); }
 
 function itemLine(it) {
   const d = dateLabel(it), x = normalizeExtra(it.extraRaw);
@@ -426,8 +437,8 @@ function renderCards() {
           <div class="guide"><i>안내</i><span>· 하루 일정은 시작일만 선택해 주시기 바랍니다.<br>· 마감일만 알리는 업무는 종료일만 선택해 주시기 바랍니다.<br>· 기간이 있는 업무는 둘 다 선택해 주시기 바랍니다.</span></div>
           <div class="row"><div><label>시작일</label><input type="date" data-f="start" value="${esc(ed.start)}"></div>
             <div><label>종료일(마감일)</label><input type="date" data-f="end" value="${esc(ed.end)}"></div></div></div></div>
-        <div class="sec" style="--s:#854F0B;--t:#FAEEDA;--x:#633806"><div class="sec-h">시간·장소·대상 (선택)</div><div class="sec-b">
-          <div class="guide"><i>안내</i>순서에 관계없이 입력하실 수 있습니다.</div>
+        <div class="sec" style="--s:#854F0B;--t:#FAEEDA;--x:#633806"><div class="sec-h">시간·장소·대상 등 (선택)</div><div class="sec-b">
+          <div class="guide"><i>안내</i>시간, 장소, 대상 외에 준비물 등 다른 내용도 입력하실 수 있습니다. 순서에 관계없이 입력하시면 시간, 장소, 대상, 그 밖의 내용 순으로 자동 정리됩니다.</div>
           <input type="text" data-f="extraRaw" value="${esc(ed.extraRaw)}" placeholder="예: 1학년 시청각실 8:30~11:00"></div></div>
         <div class="preview-line">출력 모양: <b data-pl></b></div>
         <div class="guide">저장한 내용은 추후 수정할 수 있습니다.</div>
