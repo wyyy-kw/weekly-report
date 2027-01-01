@@ -32,7 +32,7 @@
   .summary li { font-size:13px; padding:2px 0; break-inside:avoid; }
   .summary li .d { display:inline-block; min-width:38px; color:var(--blue); font-weight:600; }
   .summary li .dept { color:var(--muted); }
-  .cols { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1fr); gap:20px; align-items:start; }
+  .cols { display:grid; grid-template-columns: minmax(380px, 2fr) minmax(420px, 3fr); gap:20px; align-items:start; }
   @media (max-width: 900px) { .cols { grid-template-columns:1fr; } .summary ul { columns:1; } }
   .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:12px; }
   .card .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
@@ -77,6 +77,7 @@
   .page td.dept { text-align:center; font-weight:700; letter-spacing:.5px; white-space:nowrap; }
   .page td.body { white-space:pre-wrap; word-break:break-all; vertical-align:top; }
   .page .c1 { width:12mm; } .page .c2 { width:28mm; }
+  .page.txt { display:none; }
   .toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#111; color:#fff; padding:9px 16px; border-radius:999px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; }
   .toast.show { opacity:.92; }
   .loading { color:var(--muted); padding:20px; }
@@ -115,6 +116,12 @@
     .status { order:2; margin:0 0 8px; }
     .summary { order:3; }
     .pv-wrap { order:4; min-width:0; }
+    /* 폰에서는 A4 종이를 숨기고(한 쪽 맞춤은 계속 이것으로 잰다) 같은 표를 읽기 좋은 크기로 보인다 */
+    .pv-scale { height:0 !important; overflow:hidden; visibility:hidden; } #pvSize { display:none; }
+    .page.txt { display:block; width:auto; height:auto; box-shadow:none; font-size:14px; line-height:1.5; }
+    .page.txt .titlebox { padding:8px 10px; margin-bottom:8px; } .page.txt .titlebox h1 { font-size:18px; letter-spacing:0; } .page.txt .titlebox .date { font-size:14px; }
+    .page.txt th, .page.txt td { padding:5px 4px; } .page.txt td.dept { letter-spacing:0; } .page.txt td.body { word-break:keep-all; overflow-wrap:anywhere; }
+    .page.txt .c1 { width:40px; } .page.txt .c2 { width:82px; }
     .status #btnHwpx { width:100%; }
     .status > div:last-child { width:100%; flex-wrap:wrap; }
   }
@@ -187,6 +194,7 @@
         <div class="pv-scale" id="pvScale">
           <div class="page" id="page"><div class="inner" id="pageInner"></div></div>
         </div>
+        <div class="page txt" id="pageText"></div>
       </div>
     </div>
   </div>
@@ -664,7 +672,7 @@ function applyFit(inner, f) {
 
 function renderPreview() {
   const page = document.getElementById('page'), inner = document.getElementById('pageInner');
-  inner.innerHTML = pageHtml();
+  inner.innerHTML = document.getElementById('pageText').innerHTML = pageHtml();
   const limit = page.clientHeight;
   inner.classList.remove('compact'); applyFit(inner, { font: FONTS[0], lh: LHS[LHS.length - 1], margin: MARGINS[MARGINS.length - 1] }); if (inner.offsetHeight > limit) inner.classList.add('compact');
   let found = null;
@@ -681,9 +689,9 @@ function renderPreview() {
 }
 function scalePreview() {
   const outer = document.querySelector('.pv-outer'), sc = document.getElementById('pvScale'), page = document.getElementById('page');
-  const avail = outer.clientWidth - 28;
-  const s = Math.min(1, avail / page.offsetWidth);
-  sc.style.transform = `scale(${s})`; sc.style.height = (page.offsetHeight * s) + 'px';
+  const avail = outer.clientWidth - 28, cut = (fit.margin - 4) * page.offsetWidth / 210; // 글씨가 크게 보이게 종이 양옆 여백을 4mm만 남기고 가린다
+  const s = avail / (page.offsetWidth - cut * 2);
+  sc.style.transform = `translateX(${-cut * s}px) scale(${s})`; sc.style.height = (page.offsetHeight * s) + 'px';
   document.getElementById('pvSize').textContent = Math.round(s * 100) + '%';
 }
 window.addEventListener('resize', scalePreview);
