@@ -406,19 +406,35 @@ let board = { items: [], meetingDate: '' };
 let editing = {}; // dept -> item being edited
 let drafts = {};  // dept -> 아직 저장 안 한 입력 내용 (다른 부서를 저장해도 지워지지 않게)
 let saveTimer = null;
+let loading = false, loadSeq = 0, loadDone = null; // 저장된 내용을 받는 중인지
 
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1800); }
 function setSaveState(s) { document.getElementById('saveState').textContent = s; }
 
-async function loadWeek(w) {
-  week = w;
-  document.getElementById('cards').innerHTML = '<div class="loading">불러오는 중…</div>';
-  try {
-    board = await api.getBoard(week);
-  } catch (e) { toast('불러오지 못했어요: ' + e.message); board = { items: [], meetingDate: '' }; }
+function loadWeek(w) { return loadDone = readWeek(w); }
+// 다른 주를 열면 입력 화면을 먼저 띄우고, 저장된 내용은 받는 대로 목록과 미리보기에만 채운다 (쓰던 입력칸은 다시 그리지 않음)
+async function readWeek(w) {
+  const seq = ++loadSeq, btn = document.getElementById('btnHwpx');
+  if (w !== week || !board.meetingDate) {
+    week = w; loading = true; btn.disabled = true;
+    board = { items: [], meetingDate: meetingDay(w) };
+    document.getElementById('meetingDate').value = board.meetingDate;
+    render();
+  }
+  let nb = board;
+  try { nb = await api.getBoard(w); } catch (e) { toast('불러오지 못했어요: ' + e.message); }
+  if (seq !== loadSeq) return;
+  board = nb; loading = false; btn.disabled = false;
   if (!board.meetingDate || iso(mondayOf(parse(board.meetingDate))) !== week) board.meetingDate = meetingDay(week); // 기본: 그 주 월요일, 휴일이면 다음 평일
   document.getElementById('meetingDate').value = board.meetingDate;
-  render();
+  document.getElementById('meetingLabel').textContent = longDate(board.meetingDate);
+  const a = document.activeElement, typing = a && a.closest('#cards .form'), top = typing && a.getBoundingClientRect().top;
+  document.querySelectorAll('#cards .card[data-dept]').forEach(c => {
+    const items = board.items.filter(x => x.dept === c.dataset.dept);
+    c.querySelector('.cnt').textContent = countText(items); c.querySelector('.items').innerHTML = itemsHtml(items);
+  });
+  renderSummary(); renderPreview();
+  if (typing) window.scrollBy(0, a.getBoundingClientRect().top - top); // 쓰던 칸이 밀리지 않게
 }
 
 // ───────── 화면 그리기 ─────────
@@ -433,16 +449,21 @@ function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;'
 const EXAMPLES = {};
 function examplePh(i) { if (week < '2027-03-01') return '27학년도 모두 건강하시고 복 많이 받으세요'; const [, m, d] = week.split('-').map(Number), n = Math.ceil(d / 7); const t = (EXAMPLES[m + '-' + n] || [])[i]; return t ? `예: ${t} (2026년 ${m}월 ${n}주 예시)` : '보고할 내용을 입력해 주십시오'; }
 
+function countText(items) { return loading ? '불러오는 중' : `입력 ${items.length}줄`; }
+function itemsHtml(items) {
+  return items.length ? items.map(it => `<li><span class="txt">${esc(itemLine(it))}</span>
+        <span class="ops"><button data-act="edit" data-id="${it.id}">수정</button><button data-act="del" data-id="${it.id}">삭제</button></span></li>`).join('') : loading ? '<li style="color:#9ca3af">저장된 내용을 불러오는 중… (먼저 입력하셔도 됩니다)</li>' : '<li style="color:#9ca3af">아직 입력이 없어요 (출력에는 빈 ❑ 줄이 남아요)</li>';
+}
+
 function renderCards() {
   const box = document.getElementById('cards');
   box.innerHTML = DEPTS.map((dept, i) => {
     const items = board.items.filter(x => x.dept === dept);
     const ed = editing[dept] || drafts[dept] || {};
     return `<div class="card" style="--c:${COLORS[i]}" data-dept="${esc(dept)}">
-      <div class="head"><h2>${i + 1}. ${esc(dept)}<span class="cnt">입력 ${items.length}줄</span></h2>
+      <div class="head"><h2>${i + 1}. ${esc(dept)}<span class="cnt">${countText(items)}</span></h2>
         <div class="actions">${ed.id ? '<button data-act="cancel" data-dept="' + esc(dept) + '">취소</button>' : ''}<button class="primary" data-act="save" data-dept="${esc(dept)}">${ed.id ? '수정 저장' : '추가'}</button></div></div>
-      <ul class="items">${items.length ? items.map(it => `<li><span class="txt">${esc(itemLine(it))}</span>
-        <span class="ops"><button data-act="edit" data-id="${it.id}">수정</button><button data-act="del" data-id="${it.id}">삭제</button></span></li>`).join('') : '<li style="color:#9ca3af">아직 입력이 없어요 (출력에는 빈 ❑ 줄이 남아요)</li>'}</ul>
+      <ul class="items">${itemsHtml(items)}</ul>
       <div class="prev"><button class="ghost" data-act="copyPrev" data-dept="${esc(dept)}" title="지난주 이 부서 항목을 가져와요">지난주 가져오기</button></div>
       <div class="form">
         <div class="guide main"><i>안내</i>아래 내용을 모두 작성하신 뒤 위의 ${ed.id ? '<b>「수정 저장」</b>을' : '<b>「추가」</b>를'} 눌러 주시기 바랍니다.</div>
@@ -479,11 +500,12 @@ document.getElementById('cards').addEventListener('click', async e => {
   if (act === 'save') {
     const f = readForm(card);
     if (!f.content.trim()) { toast('보고 내역을 적어 주세요'); card.querySelector('[data-f="content"]').focus(); return; }
-    const it = { ...(editing[dept] || {}), ...f, week, dept, deadlineOnly: !f.start && !!f.end };
+    const it = { ...(editing[dept] || {}), ...f, week, dept, deadlineOnly: !f.start && !!f.end }, w = week;
     b.disabled = true; setSaveState('저장 중…');
     try {
+      while (loading) await loadDone;
       const saved = await api.saveItem(it);
-      if (it.id) board.items = board.items.map(x => x.id === saved.id ? saved : x); else board.items.push(saved);
+      if (w === week) { if (it.id) board.items = board.items.map(x => x.id === saved.id ? saved : x); else board.items.push(saved); }
       delete editing[dept]; delete drafts[dept]; setSaveState('저장됨'); render(); if (it.start && it.end) await loadWeek(week);
     } catch (err) { toast('저장하지 못했어요: ' + err.message); setSaveState(''); b.disabled = false; }
   } else if (act === 'edit') {
@@ -524,7 +546,7 @@ let fit = { font: 10.5, lh: 130, margin: 14, ok: true };
 function pageHtml() {
   const rows = DEPTS.map((dept, i) => {
     const lines = board.items.filter(x => x.dept === dept).map(itemLine);
-    const body = lines.length ? lines.join('\n') : '❑';
+    const body = lines.length ? lines.join('\n') : loading ? '불러오는 중…' : '❑';
     return `<tr><td class="no">${i + 1}</td><td class="dept">${esc(dept)}</td><td class="body">${esc(body)}</td></tr>`;
   }).join('');
   return `<div class="titlebox"><h1>부서별 보고 내역(간부회의)</h1><div class="date">${esc(longDate(board.meetingDate))}</div></div>
@@ -551,7 +573,7 @@ function renderPreview() {
   if (!found) { found = { font: 7, lh: 115, margin: 10, ok: false }; applyFit(inner, found); }
   fit = found;
   const total = board.items.length;
-  document.getElementById('fitMeta').textContent = `전체 ${total}줄 · 글자 ${fit.font}pt · 줄간격 ${fit.lh}% · 여백 ${fit.margin}mm로 자동 맞춤`;
+  document.getElementById('fitMeta').textContent = loading ? '저장된 내용을 불러오는 중…' : `전체 ${total}줄 · 글자 ${fit.font}pt · 줄간격 ${fit.lh}% · 여백 ${fit.margin}mm로 자동 맞춤`;
   document.getElementById('fitWarn').textContent = fit.ok ? (fit.font <= 8 ? '글자가 많이 작아졌어요. 내용을 줄여 쓰는 걸 권해요.' : '') : '한 페이지를 넘어요! 내용을 줄여 주세요.';
   scalePreview();
 }
@@ -568,7 +590,7 @@ window.addEventListener('resize', scalePreview);
 document.getElementById('prevWeek').onclick = () => loadWeek(iso(addDays(parse(week), -7)));
 document.getElementById('nextWeek').onclick = () => loadWeek(iso(addDays(parse(week), 7)));
 document.getElementById('thisWeek').onclick = () => loadWeek(iso(mondayOf(new Date())));
-document.getElementById('meetingDate').addEventListener('change', async e => { const v = e.target.value; if (!v || v < '2000') return; const w = iso(mondayOf(parse(v))); if (w !== week) await loadWeek(w); board.meetingDate = v; e.target.value = v; render(); try { await api.setMeetingDate(week, v); setSaveState('저장됨'); } catch (err) { toast('날짜를 저장하지 못했어요'); } });
+document.getElementById('meetingDate').addEventListener('change', async e => { const v = e.target.value; if (!v || v < '2000') return; const w = iso(mondayOf(parse(v))); if (w !== week) await loadWeek(w); while (loading) await loadDone; board.meetingDate = v; e.target.value = v; render(); try { await api.setMeetingDate(week, v); setSaveState('저장됨'); } catch (err) { toast('날짜를 저장하지 못했어요'); } });
 document.getElementById('btnHwpx').onclick = () => {
   buildHwpx(board);
 };
@@ -593,7 +615,7 @@ function calHtml() { const mon = parse(week), days = [0, 1, 2, 3, 4, 5, 6].map(n
 document.getElementById('btnCal').onclick = () => { const o = document.createElement('div'); o.id = 'calView'; o.innerHTML = `<style>#calView{position:fixed;inset:0;background:#fff;z-index:999;overflow:auto;padding:16px;color:#111;font-size:10pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}@media print{@page{size:A4 landscape;margin:8mm}body>*:not(#calView){display:none!important}#calView{position:static;padding:0;overflow:visible}#calView .bar{display:none}}</style><div class="bar" style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:8px"><button class="primary" data-p>인쇄</button><button class="ghost" data-x>닫기</button></div>${calHtml()}`; o.querySelector('[data-p]').onclick = () => window.print(); o.querySelector('[data-x]').onclick = () => o.remove(); document.body.appendChild(o); };
 
 (() => { const ICONS = ['🗓️','🚨','📚','💻','❤️','💼','🍀','🕊️','🎓','🤝','🏫'], rc = renderCards; let sel = localStorage.getItem('wr-dept') || ''; const st = document.createElement('style'); st.textContent = '.deptbar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.deptbar button{border:2px solid var(--c);background:#fff;color:#111;border-radius:999px;padding:7px 12px;font-weight:700;cursor:pointer}.deptbar button.on{background:var(--c);color:#fff}'; document.head.appendChild(st); renderCards = () => { rc(); const box = document.getElementById('cards'); box.querySelectorAll('.card[data-dept]').forEach(c => { c.style.display = c.dataset.dept === sel ? '' : 'none'; c.querySelector('h2').insertAdjacentText('afterbegin', ICONS[DEPTS.indexOf(c.dataset.dept)] + ' '); }); const bar = document.createElement('div'); bar.className = 'deptbar'; DEPTS.forEach((d, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = d === sel ? 'on' : ''; b.style.setProperty('--c', COLORS[i]); b.textContent = ICONS[i] + ' ' + d; b.onclick = e => { e.stopPropagation(); sel = d; localStorage.setItem('wr-dept', d); renderCards(); }; bar.appendChild(b); }); box.prepend(bar); if (!DEPTS.includes(sel)) bar.insertAdjacentHTML('afterend', '<div class="card">위에서 부서를 눌러 주십시오.</div>'); }; })();
-(() => { const key = b => JSON.stringify([b.items, b.meetingDate]); let busy = false, stale = false; const typing = () => { const a = document.activeElement; return !!(a && a.closest('#cards') && a.matches('input,textarea')); }; const pull = async () => { if (busy || document.hidden) return; busy = true; try { const w = week, before = key(board), nb = await api.getBoard(w); if (!nb.meetingDate || iso(mondayOf(parse(nb.meetingDate))) !== w) nb.meetingDate = meetingDay(w); if (w === week && before === key(board) && key(nb) !== before) { board = nb; stale = true; renderSummary(); renderPreview(); document.getElementById('meetingDate').value = nb.meetingDate; } if (stale && !typing()) { stale = false; render(); } } catch (e) {} finally { busy = false; } }; setInterval(pull, 20000); document.addEventListener('visibilitychange', pull); })();
+(() => { const key = b => JSON.stringify([b.items, b.meetingDate]); let busy = false, stale = false; const typing = () => { const a = document.activeElement; return !!(a && a.closest('#cards') && a.matches('input,textarea')); }; const pull = async () => { if (busy || loading || document.hidden) return; busy = true; try { const w = week, before = key(board), nb = await api.getBoard(w); if (!nb.meetingDate || iso(mondayOf(parse(nb.meetingDate))) !== w) nb.meetingDate = meetingDay(w); if (w === week && before === key(board) && key(nb) !== before) { board = nb; stale = true; renderSummary(); renderPreview(); document.getElementById('meetingDate').value = nb.meetingDate; } if (stale && !typing()) { stale = false; render(); } } catch (e) {} finally { busy = false; } }; setInterval(pull, 20000); document.addEventListener('visibilitychange', pull); })();
 gasCall('getExamples').then(x => { Object.assign(EXAMPLES, x); document.querySelectorAll('#cards .card[data-dept] textarea').forEach(t => { t.placeholder = examplePh(DEPTS.indexOf(t.closest('.card').dataset.dept)); }); }).catch(() => {});
 loadWeek(week);
 </script>
