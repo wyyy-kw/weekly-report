@@ -404,6 +404,7 @@ const startWeek = () => iso(mondayOf(new Date()));
 let week = startWeek();
 let board = { items: [], meetingDate: '' };
 let editing = {}; // dept -> item being edited
+const weekEdits = {}; // week -> 그 주에서 고치던 editing (다른 주에 저장되지 않게)
 let drafts = {};  // dept -> 아직 저장 안 한 입력 내용 (다른 부서를 저장해도 지워지지 않게)
 let saveTimer = null;
 let loading = false, loadSeq = 0, loadDone = null; // 저장된 내용을 받는 중인지
@@ -416,6 +417,7 @@ function loadWeek(w) { return loadDone = readWeek(w); }
 async function readWeek(w) {
   const seq = ++loadSeq, btn = document.getElementById('btnHwpx');
   if (w !== week || !board.meetingDate) {
+    weekEdits[week] = editing; editing = weekEdits[w] || {};
     week = w; loading = true; btn.disabled = true;
     board = { items: [], meetingDate: meetingDay(w) };
     document.getElementById('meetingDate').value = board.meetingDate;
@@ -493,27 +495,27 @@ function updateFormPreview(card) {
   card.querySelector('[data-pl]').textContent = (it.content || it.start || it.end || it.extraRaw) ? itemLine(it) : '';
 }
 
-document.getElementById('cards').addEventListener('input', e => { const c = e.target.closest('.card'); if (c) { updateFormPreview(c); if (!editing[c.dataset.dept]) drafts[c.dataset.dept] = readForm(c); } });
+document.getElementById('cards').addEventListener('input', e => { const c = e.target.closest('.card'); if (c) { updateFormPreview(c); const d = c.dataset.dept; if (editing[d]) Object.assign(editing[d], readForm(c)); else drafts[d] = readForm(c); } });
 document.getElementById('cards').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const act = b.dataset.act, card = b.closest('.card'), dept = b.dataset.dept || card.dataset.dept;
   if (act === 'save') {
     const f = readForm(card);
     if (!f.content.trim()) { toast('보고 내역을 적어 주세요'); card.querySelector('[data-f="content"]').focus(); return; }
-    const it = { ...(editing[dept] || {}), ...f, week, dept, deadlineOnly: !f.start && !!f.end }, w = week;
+    const it = { ...(editing[dept] || {}), ...f, week, dept, deadlineOnly: !f.start && !!f.end }, w = week, eds = editing;
     b.disabled = true; setSaveState('저장 중…');
     try {
       while (loading) await loadDone;
       const saved = await api.saveItem(it);
       if (w === week) { if (it.id) board.items = board.items.map(x => x.id === saved.id ? saved : x); else board.items.push(saved); }
-      delete editing[dept]; delete drafts[dept]; setSaveState('저장됨'); render(); if (it.start && it.end) await loadWeek(week);
+      if (it.id) delete eds[dept]; else delete drafts[dept]; setSaveState('저장됨'); render(); if (it.start && it.end) await loadWeek(week);
     } catch (err) { toast('저장하지 못했어요: ' + err.message); setSaveState(''); b.disabled = false; }
   } else if (act === 'edit') {
     const it = board.items.find(x => x.id === b.dataset.id); if (!it) return;
     editing[it.dept] = { ...it }; renderCards();
-    card.querySelector('[data-f="content"]')?.focus();
+    document.querySelector(`#cards .card[data-dept="${it.dept}"] [data-f="content"]`).focus();
   } else if (act === 'cancel') {
-    delete editing[dept]; delete drafts[dept]; renderCards();
+    delete editing[dept]; renderCards();
   } else if (act === 'done') {
     const it = board.items.find(x => x.id === b.dataset.id); if (!it) return;
     try { await api.markDone(it.id, week, it.status !== '마감 완료'); await loadWeek(week); }
