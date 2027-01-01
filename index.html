@@ -85,6 +85,8 @@
   header.top { background:var(--navy); color:#fff; border-radius:12px; padding:18px 20px; align-items:center; }
   header.top .meeting { color:#d7deea; flex-wrap:wrap; }
   #weekLabel { color:#fff; font-weight:700; white-space:nowrap; }
+  #todayLabel { color:#b6c3d9; white-space:nowrap; }
+  @media (min-width:768px) { #todayLabel { border-left:1px solid #6b7f9f; padding-left:8px; } }
   header.top .meeting input[type=date] { color:#111; border-color:transparent; }
   header.top .weeknav button { background:transparent; border-color:rgba(255,255,255,.35); color:#fff; }
   header.top .weeknav button:hover { background:rgba(255,255,255,.12); }
@@ -138,7 +140,7 @@
   <header class="top">
     <div>
       <h1>부서별 보고 내역(간부회의)</h1>
-      <div class="meeting">회의 날짜 <input type="date" id="meetingDate"> <span id="meetingLabel"></span><span id="weekLabel"></span></div>
+      <div class="meeting">회의 날짜 <input type="date" id="meetingDate"> <span id="meetingLabel"></span><span id="weekLabel"></span><span id="todayLabel"></span></div>
     </div>
     <div class="weeknav">
       <button id="prevWeek">← 지난주</button>
@@ -666,6 +668,8 @@ window.addEventListener('resize', scalePreview);
 document.getElementById('prevWeek').onclick = () => loadWeek(iso(addDays(parse(week), -7)));
 document.getElementById('nextWeek').onclick = () => loadWeek(iso(addDays(parse(week), 7)));
 document.getElementById('thisWeek').onclick = () => loadWeek(iso(mondayOf(new Date())));
+const showToday = () => { document.getElementById('todayLabel').textContent = '오늘 ' + longDate(iso(new Date())); };
+showToday(); setInterval(showToday, 60000); // 켜 둔 채 자정이 지나도 바뀌게
 document.getElementById('meetingDate').addEventListener('change', async e => { const v = e.target.value; if (!v || v < '2000') return; const w = iso(mondayOf(parse(v))); if (w !== week) await loadWeek(w); while (loading) await loadDone; board.meetingDate = v; e.target.value = v; render(); try { await api.setMeetingDate(week, v); setSaveState('저장됨'); } catch (err) { toast('날짜를 저장하지 못했어요'); } });
 document.getElementById('btnHwpx').onclick = () => {
   buildHwpx(board);
