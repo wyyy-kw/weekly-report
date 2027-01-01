@@ -65,18 +65,22 @@
   .pv-outer .pv-title { font-size:13px; color:var(--muted); margin-bottom:10px; display:flex; justify-content:space-between; }
   .pv-scale { transform-origin: top left; }
   .page { width:210mm; height:297mm; background:#fff; box-shadow:0 0 0 1px #d1d5db, 0 4px 14px rgba(0,0,0,.08); position:relative; overflow:hidden; font-family:"Malgun Gothic","맑은 고딕",sans-serif; color:#000; }
-  .page .inner { position:absolute; left:0; top:0; right:0; }
-  .page .titlebox { border:1.6px solid #000; padding:3mm 4mm 2mm; margin-bottom:4mm; }
-  .page .titlebox h1 { margin:0; text-align:center; font-size:26pt; font-weight:800; letter-spacing:1px; }
-  .page .titlebox .date { text-align:right; font-size:14pt; font-weight:700; margin-top:1mm; }
-  .page .compact .titlebox { padding:1mm 4mm; margin-bottom:2mm; } .page .compact .titlebox h1 { font-size:18pt; } .page .compact .titlebox .date { font-size:11pt; margin-top:0; }
+  .page .inner { position:absolute; left:20.5mm; top:15.5mm; width:169mm; }
+  .page .titlebox { border:1.6px solid #000; padding:2mm 6mm 0; }
+  .page .inner .titlebox { box-sizing:border-box; height:21.8mm; margin-bottom:5mm; }
+  .page .titlebox h1 { margin:0; text-align:center; font-size:26pt; line-height:1.2; font-weight:800; letter-spacing:1px; }
+  .page .titlebox .date { text-align:right; font-size:17pt; line-height:1.2; font-weight:700; }
+  .page .compact .titlebox { height:15.2mm; padding:1mm 8mm 0; } .page .compact .titlebox h1 { font-size:18pt; } .page .compact .titlebox .date { font-size:12pt; }
   .page table { width:100%; border-collapse:collapse; table-layout:fixed; }
   .page th, .page td { border:1.2px solid #000; padding:1.2mm 1.6mm; vertical-align:middle; }
   .page th { font-weight:700; text-align:center; border-bottom:3px double #000; }
   .page td.no { text-align:center; font-weight:700; }
   .page td.dept { text-align:center; font-weight:700; letter-spacing:.5px; white-space:nowrap; }
   .page td.body { white-space:pre-wrap; word-break:break-all; vertical-align:top; }
-  .page .c1 { width:12mm; } .page .c2 { width:28mm; }
+  .page .c1 { width:14.2mm; } .page .c2 { width:29.4mm; }
+  .page .inner th { height:10.7mm; padding:0; font-size:14pt; } .page .inner td { height:var(--min); padding:0 1.8mm; font-size:14pt; line-height:1; } .page .inner td.dept { padding:0; letter-spacing:0; }
+  .page .inner td.body { padding:var(--pad) 1.8mm; font-family:"함초롬바탕","HCR Batang",Batang,"바탕",serif; font-size:var(--fs); line-height:1.5; vertical-align:middle; }
+  .page .ln { white-space:pre; word-spacing:.17em; padding-left:12.6pt; text-indent:-12.6pt; } .page .ln:first-child { margin-top:-.25em; } .page .ln:last-child { margin-bottom:-.25em; }
   .page.txt { display:none; }
   .toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#111; color:#fff; padding:9px 16px; border-radius:999px; font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; }
   .toast.show { opacity:.92; }
@@ -236,32 +240,52 @@ function zipStore(files) {
   return new Blob(out, { type: 'application/hwp+zip' });
 }
 
-/* 한 쪽에 들어가는 가장 큰 본문 글자 크기 (1300 = 원본 13pt). 한글은 1자, 영문·숫자는 반 자로 셈 */
-function hwpxFontSize(board, limit = 62000) {
-  const units = s => [...s].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.55 : 1), 0);
-  let size = 1300;
-  for (; size > 700; size -= 50) {
-    const total = DEPTS.reduce((sum, dept) => {
-      const lines = board.items.filter(x => x.dept === dept).flatMap(x => itemLine(x).split('\n'));
-      const n = lines.reduce((k, l) => k + Math.max(1, Math.ceil(units(l) * size / 34000)), 0);
-      return sum + Math.max(2531, n * size * 1.6 + 300);
-    }, 0);
-    if (total <= limit) break;
+// 한글이 줄을 나누는 대로 세어, 한 쪽에 들어가는 가장 큰 글씨를 고른다. 길이 단위는 HWPUNIT(1pt=100)
+const ASCII_W = [500,320,320,610,610,830,724,320,320,320,550,550,320,550,320,550,550,550,550,550,550,550,550,550,550,550,320,320,550,550,550,550,830,706,605,685,719,627,617,683,734,305,315,660,605,839,734,732,603,705,660,627,664,731,706,910,705,705,626,320,550,320,550,550,320,569,597,552,597,536,356,562,635,287,288,582,287,907,635,588,597,579,478,496,356,635,563,720,542,543,486,320,320,320,550]; // 함초롬바탕의 글자 폭(공백은 반 글자)
+const SIGN_W = { '「': 500, '」': 500, '·': 320, '“': 480, '”': 480, '‘': 320, '’': 320, '–': 625, '—': 875, '※': 770 };
+function hwpxWrap(line, size, tight = 2) {
+  const width = t => [...t].reduce((n, c) => n + (ASCII_W[c.charCodeAt(0) - 32] || SIGN_W[c] || 970), 0) * (1 - tight / 100) * size / 1000; // 한글의 자간은 글자 폭에 비례한다
+  const rows = ['']; let x = 0;
+  for (const t of line.match(/\s|[(\[]*(?:[!-'*-Z\\^-~]+|[^\s!-~])[)\],.~]*(?:(?<=[)\]])[(\[]+(?:[!-'*-Z\\^-~]+|[^\s!-~])[)\],.~]*)*|./gu) || []) {
+    const w = width(t);
+    if (x && t !== ' ' && x + w > 34500 - (rows.length > 1 ? 1260 : 0)) { rows.push(''); x = 0; }
+    x += w; rows[rows.length - 1] += t;
   }
-  return size;
+  return rows;
+}
+// 조금 넘쳐 한두 글자만 다음 줄로 가는 줄은 자간을 -8까지 좁혀 줄 수를 줄인다(원래 보고서에서 손으로 하던 일)
+function hwpxLine(line, size) {
+  const rows = hwpxWrap(line, size);
+  for (let tight = 3; rows.length > 1 && tight <= 8; tight++) { const r = hwpxWrap(line, size, tight); if (r.length < rows.length) return { rows: r, tight }; }
+  return { rows, tight: 2 };
+}
+const ROWS_H = 64000; // 부서 11줄이 쓸 수 있는 높이
+function hwpxFit(board) {
+  const rows = DEPTS.map(dept => board.items.filter(x => x.dept === dept).flatMap(x => itemLine(x).split('\n')));
+  const rowHeight = (lines, size, pad, min) => { const n = Math.max(1, lines.reduce((k, l) => k + hwpxLine(l, size).rows.length, 0)); return Math.max(min, (n - 1) * size * 1.5 + size + pad * 2); };
+  const fits = (size, pad, min) => rows.reduce((h, l) => h + rowHeight(l, size, pad, min), 0) <= ROWS_H + (size < 1000 ? 1871 : 0);
+  let size = 1300; while (size > 700 && !fits(size, size < 1300 ? 283 : 141, 1965)) size -= 50; // 글씨를 줄일 때는 칸 위아래를 1mm 띄운다
+  const min = fits(size, 141, 2531) ? 2531 : 1965;
+  let pad = 425; while (pad > 141 && !fits(size, pad, min)) pad -= 71;
+  return { size, pad, min, small: size < 1000, ok: fits(size, 141, 1965) };
 }
 
+const CHAR_N = 20; // 양식에 들어 있는 글자 모양 개수
 async function makeHwpx(board) {
-  let size = hwpxFontSize(board); const small = size < 1300; if (small) size = hwpxFontSize(board, 64000);
+  const { size, pad, min, small } = hwpxFit(board);
   const enc = new TextEncoder(), dec = new TextDecoder();
   const xml = s => String(s).replace(/[\u0000-\u001F]/g, ' ').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const para = line => `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="19"><hp:t>${xml(line)}</hp:t></hp:run></hp:p>`;
+  const para = line => `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="${tightId(hwpxLine(line, size).tight)}"><hp:t>${xml(line)}</hp:t></hp:run></hp:p>`;
+  const tightId = t => t === 2 ? 19 : CHAR_N + t - 3; // 자간을 좁힌 글자 모양은 맨 뒤에 여섯 개 더한다
   const files = [];
   for (const [name, b64] of HWPX_PARTS) {
     let data = await inflateB64(b64);
     if (name === 'Contents/section0.xml') {
       let s = dec.decode(data).replace('{{DATE}}', () => xml(longDate(board.meetingDate)));
-      if (small) s = s.split('height="6171"').join('height="4300"').replace(/ {21}(?=<\/hp:t>)/, ' '.repeat(36));
+      if (small) s = s.split('height="6171"').join('height="4300"').replace(/ {21}(?=<\/hp:t>)/, ' '.repeat(54));
+      if (min < 2531) s = s.split('height="2531"').join(`height="${min}"`);
+      // 내용 칸의 위아래를 띄운다
+      s = s.replace(/<hp:tc (?:(?!<hp:tc ).)*?\{\{C\d+\}\}.*?<\/hp:tc>/gs, tc => tc.replace('hasMargin="0"', 'hasMargin="1"').replace('top="141" bottom="141"/></hp:tc>', `top="${pad}" bottom="${pad}"/></hp:tc>`));
       DEPTS.forEach((dept, i) => {
         const lines = board.items.filter(x => x.dept === dept).flatMap(x => itemLine(x).split('\n'));
         s = s.replace(`{{C${i}}}`, () => (lines.length ? lines : ['❑']).map(para).join(''));
@@ -269,7 +293,10 @@ async function makeHwpx(board) {
       data = enc.encode(s);
     } else if (name === 'Contents/header.xml') {
       /* 본문 글자 크기를 한 쪽에 맞춘다 */
-      let h = dec.decode(data).replace(/(<hh:charPr id="19" height=")\d+/, (m, a) => a + size); if (small) h = [[18, 1800], [13, 1200], [11, 1800]].reduce((t, [id, v]) => t.replace(new RegExp(`(<hh:charPr id="${id}" height=")\\d+`), (m, a) => a + v), h); data = enc.encode(h);
+      let h = dec.decode(data).replace(/(<hh:charPr id="19" height=")\d+/, (m, a) => a + size); if (small) h = [[18, 1800], [13, 1200], [11, 1200], [12, 2000]].reduce((t, [id, v]) => t.replace(new RegExp(`(<hh:charPr id="${id}" height=")\\d+`), (m, a) => a + v), h);
+      const base = h.match(/<hh:charPr id="19".*?<\/hh:charPr>/s)[0];
+      h = h.replace('</hh:charProperties>', () => [3, 4, 5, 6, 7, 8].map(t => base.replace('id="19"', `id="${tightId(t)}"`).replace(/(<hh:spacing [^>]*>)/, x => x.replace(/"-2"/g, `"-${t}"`))).join('') + '</hh:charProperties>').replace(/(<hh:charProperties itemCnt=")\d+/, (m, a) => a + (CHAR_N + 6));
+      data = enc.encode(h);
     } else if (name === 'Preview/PrvText.txt') {
       data = enc.encode('부서별 보고 내역(간부회의) ' + longDate(board.meetingDate));
     }
@@ -648,48 +675,35 @@ function renderSummary() {
 }
 
 // ───────── A4 한 페이지 맞춤 ─────────
-const FONTS = [10.5, 10, 9.5, 9, 8.5, 8, 7.5, 7];
-const LHS = [130, 125, 120, 115];
-const MARGINS = [14, 12, 10];
-let fit = { font: 10.5, lh: 130, margin: 14, ok: true };
+let fit = { size: 1300, pad: 141, min: 2531, small: false, ok: true }; // 출력(hwpx)과 같은 값
 
-function pageHtml() {
+// f를 주면 출력과 똑같은 자리에서 줄을 나누고, 안 주면(휴대폰) 화면 폭에 맞춘다
+function pageHtml(f) {
   const rows = DEPTS.map((dept, i) => {
     const lines = board.items.filter(x => x.dept === dept).map(itemLine);
-    const body = lines.length ? lines.join('\n') : loading ? '불러오는 중…' : '❑';
-    return `<tr><td class="no">${i + 1}</td><td class="dept">${esc(dept)}</td><td class="body">${esc(body)}</td></tr>`;
+    const text = lines.length ? lines.join('\n') : loading ? '불러오는 중…' : '❑';
+    const body = !f ? esc(text) : text.split('\n').map(l => { const { rows, tight } = hwpxLine(l, f.size); return `<div class="ln" style="letter-spacing:${-tight * .008}em">${rows.map(esc).join('\n')}</div>`; }).join('');
+    return `<tr><td class="no">${i + 1}</td><td class="dept">${esc(dept)}</td><td class="body">${body}</td></tr>`;
   }).join('');
   return `<div class="titlebox"><h1>부서별 보고 내역(간부회의)</h1><div class="date">${esc(longDate(board.meetingDate))}</div></div>
     <table><colgroup><col class="c1"><col class="c2"><col></colgroup>
     <thead><tr><th>구분</th><th>부 별</th><th>보 고 내 역</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-function applyFit(inner, f) {
-  inner.style.padding = f.margin + 'mm';
-  inner.style.fontSize = f.font + 'pt';
-  inner.style.lineHeight = (f.lh / 100).toFixed(2);
-}
-
 function renderPreview() {
-  const page = document.getElementById('page'), inner = document.getElementById('pageInner');
-  inner.innerHTML = document.getElementById('pageText').innerHTML = pageHtml();
-  const limit = page.clientHeight;
-  inner.classList.remove('compact'); applyFit(inner, { font: FONTS[0], lh: LHS[LHS.length - 1], margin: MARGINS[MARGINS.length - 1] }); if (inner.offsetHeight > limit) inner.classList.add('compact');
-  let found = null;
-  outer: for (const font of FONTS) for (const lh of LHS) for (const margin of MARGINS) {
-    applyFit(inner, { font, lh, margin });
-    if (inner.offsetHeight <= limit) { found = { font, lh, margin, ok: true }; break outer; }
-  }
-  if (!found) { found = { font: 7, lh: 115, margin: 10, ok: false }; applyFit(inner, found); }
-  fit = found;
+  const inner = document.getElementById('pageInner');
+  fit = hwpxFit(board);
+  inner.innerHTML = pageHtml(fit); document.getElementById('pageText').innerHTML = pageHtml();
+  inner.classList.toggle('compact', fit.small);
+  for (const [k, v] of [['--fs', fit.size / 100 + 'pt'], ['--pad', fit.pad / 283.5 + 'mm'], ['--min', fit.min / 283.5 + 'mm']]) inner.style.setProperty(k, v);
   const total = board.items.length;
-  document.getElementById('fitMeta').textContent = loading ? '저장된 내용을 불러오는 중…' : `전체 ${total}줄 · 글자 ${fit.font}pt · 줄간격 ${fit.lh}% · 여백 ${fit.margin}mm로 자동 맞춤`;
-  document.getElementById('fitWarn').textContent = fit.ok ? (fit.font <= 8 ? '글자가 많이 작아졌어요. 내용을 줄여 쓰는 걸 권해요.' : '') : '한 페이지를 넘어요! 내용을 줄여 주세요.';
+  document.getElementById('fitMeta').textContent = loading ? '저장된 내용을 불러오는 중…' : `전체 ${total}줄 · 글자 ${fit.size / 100}pt로 자동 맞춤`;
+  document.getElementById('fitWarn').textContent = fit.ok ? (fit.size <= 800 ? '글자가 많이 작아졌어요. 내용을 줄여 쓰는 걸 권해요.' : '') : '한 페이지를 넘어요! 내용을 줄여 주세요.';
   scalePreview();
 }
 function scalePreview() {
   const outer = document.querySelector('.pv-outer'), sc = document.getElementById('pvScale'), page = document.getElementById('page');
-  const avail = outer.clientWidth - 28, cut = (fit.margin - 4) * page.offsetWidth / 210; // 글씨가 크게 보이게 종이 양옆 여백을 4mm만 남기고 가린다
+  const avail = outer.clientWidth - 28, cut = (20 - 4) * page.offsetWidth / 210; // 글씨가 크게 보이게 종이 양옆 여백을 4mm만 남기고 가린다
   const s = avail / (page.offsetWidth - cut * 2);
   sc.style.transform = `translateX(${-cut * s}px) scale(${s})`; sc.style.height = (page.offsetHeight * s) + 'px';
   document.getElementById('pvSize').textContent = Math.round(s * 100) + '%';
