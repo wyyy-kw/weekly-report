@@ -122,6 +122,11 @@
   .items li .ops button[data-act="edit"] { background:#e8f0fe; border-color:#bfd3fb; color:#1d4ed8; font-weight:600; }
   .card { background:color-mix(in srgb, var(--c) 11%, #fff); }
   .card .form .hint { background:#fff; }
+  #askDel { border:0; border-radius:14px; padding:20px; width:min(420px, calc(100vw - 32px)); word-break:keep-all; }
+  #askDel::backdrop { background:rgba(0,0,0,.45); }
+  #askDel p { margin:0 0 12px; } #askDel .t { font-weight:700; overflow-wrap:anywhere; }
+  #askDel button { display:block; width:100%; text-align:left; padding:12px 14px; margin-top:8px; }
+  #askDel button b { display:block; font-size:15px; } #askDel button span { color:#374151; } #askDel .c { text-align:center; }
   .items li .ops button[data-act="del"] { background:#fdecec; border-color:#f6c6c6; color:#c62828; font-weight:600; }
   .card .form .sec { background:#fff; border:1px solid color-mix(in srgb, var(--s) 35%, #fff); border-radius:10px; overflow:hidden; margin-bottom:10px; }
   .card .form .sec-h { background:var(--t); color:var(--x); font-weight:700; font-size:13px; padding:6px 12px; }
@@ -598,7 +603,15 @@ document.getElementById('cards').addEventListener('click', async e => {
     catch (err) { toast('저장하지 못했어요: ' + err.message); }
   } else if (act === 'del') {
     const it = board.items.find(x => x.id === b.dataset.id); if (!it) return;
-    if (!confirm('이번 주에서 이 항목을 지울까요?\n' + itemLine(it))) return;
+    const today = iso(new Date());
+    if (it.start && it.start <= today && today < it.end && iso(mondayOf(parse(it.start))) < iso(mondayOf(parse(it.end)))) {
+      const how = await askDelete(it); if (!how) return;
+      if (how === 'end') {
+        try { await api.saveItem({ ...it, end: today }); if ((editing[it.dept] || {}).id === it.id) editing[it.dept].end = today; await loadWeek(week); renderCards(); toast('종료일을 오늘로 바꿨습니다'); }
+        catch (err) { toast('저장하지 못했어요: ' + err.message); }
+        return;
+      }
+    } else if (!confirm('이번 주에서 이 항목을 지울까요?\n' + itemLine(it))) return;
     try { await api.deleteItem(it.id, week); board.items = board.items.filter(x => x.id !== it.id); render(); toast('지웠어요'); }
     catch (err) { toast('지우지 못했어요: ' + err.message); }
   } else if (act === 'copyPrev') {
@@ -608,6 +621,17 @@ document.getElementById('cards').addEventListener('click', async e => {
     catch (err) { toast('가져오지 못했어요: ' + err.message); } finally { b.disabled = false; }
   }
 });
+
+// 아직 안 끝난 여러 주짜리 일을 「삭제」하면 묻는다: 'end'(끝남, 종료일을 오늘로) / 'week'(이 주에서만) / ''(취소)
+function askDelete(it) {
+  const o = document.createElement('dialog'); o.id = 'askDel';
+  o.innerHTML = `<form method="dialog"><p class="t">${esc(itemLine(it))}</p><p>이 일은 ${shortMD(parse(it.end))}까지 이어집니다. 어떻게 할까요?</p>
+    <button value="end"><b>일이 끝났습니다</b><span>종료일을 오늘로 바꿉니다. 지난 기록은 남고, 다음 주부터 나오지 않습니다.</span></button>
+    <button value="week"><b>이 주에서만 빼기</b><span>지금 보고 있는 주에서만 뺍니다. 다른 주에는 그대로 나옵니다.</span></button>
+    <button value="" class="c">취소</button></form>`;
+  document.body.appendChild(o); o.showModal();
+  return new Promise(res => o.addEventListener('close', () => { res(o.returnValue); o.remove(); }));
+}
 
 function renderSummary() {
   const list = board.items.filter(x => x.start || x.end).map(x => ({ x, d: parse(x.start || x.end) })).sort((a, b) => a.d - b.d);
